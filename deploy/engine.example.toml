@@ -1,0 +1,39 @@
+# Settings of the chud-money engine. Copy to /etc/chud-engine/engine.toml and edit.
+
+# "paper": decide and log, send no order; fills are guessed from the public trades.
+# "live": send orders. The service must also be started with --live.
+mode = "paper"
+
+[kalshi]
+key_file = "/home/ubuntu/.ssh/chud-engine"      # Ed25519 private key with write access
+key_id = "REPLACE-WITH-THE-KEY-ID"
+# index_channel = "cfbenchmarks_value_5hz"      # BRTI five times a second, as in the training data; "cfbenchmarks_value" is once a second
+
+[model]
+weights = "/home/ubuntu/chud-money-engine/weights/release.weights"
+
+[policy]
+size = 25.0             # contracts per entry order; the replays used 10 and 25
+max_position = 250.0    # largest net position, contracts; the replays used 10 x size
+delay_ms = 60.0         # the round trip the model is told about: 60 in the replays (30 data + 30 order); measured live, 5 to 10
+max_hold_s = 5.0        # contracts held this long are sold into the book
+# fill = 2              # fills within 1 s count
+# entry_mark = 4        # an entry is judged on its value after the exit 5 s later
+# exit_mark = 0         # an exit on its value against the mid 1 s later
+# margin = 0.1
+# skip_first_s = 30.0
+# skip_last_s = 60.0
+# flatten_ticks = 5     # how far below the best bid the forced sale may reach; 0, as in the replays, for no limit
+
+[risk]
+max_loss_usd = 50.0             # stop for good once the session, or the account, is down this much
+min_balance_usd = 100.0
+max_orders_per_market = 2000    # entry orders
+write_tokens_per_s = 240.0      # of the Advanced tier's 300; a create costs 10, a cancel 2
+write_bucket = 720.0            # of 900: three seconds of budget
+# index_stale_ms = 3000
+# require_coinbase = true
+# max_lag_ms = 50
+
+[paper]
+# round_trip_ms = 60.0          # a paper order or cancel takes effect this long after the event, as in the replays
