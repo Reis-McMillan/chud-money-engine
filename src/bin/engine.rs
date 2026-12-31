@@ -505,7 +505,7 @@ impl Engine {
                     // The cap is checked again here against the position as it is now.
                     let after = k.own.position + if side == 0 { w.size } else { -w.size };
                     let fits = after.abs() <= self.settings.max_position.max(k.own.position.abs());
-                    let allowed = !lagging && fits && (w.exit || k.own.entries_sent < self.cfg.risk.max_orders_per_market);
+                    let allowed = !lagging && fits && (w.exit || self.cfg.risk.max_orders_per_market == 0 || k.own.entries_sent < self.cfg.risk.max_orders_per_market);
                     if allowed && self.take(CREATE_TOKENS, 2.0 * CANCEL_TOKENS) {
                         self.create(k, side, w, now, recv);
                     }
@@ -802,7 +802,7 @@ fn main() -> Result<()> {
     }
     let live = flag && cfg.mode == Mode::Live;
     let p = &cfg.policy;
-    if p.fill >= FILLS || p.size <= 0.0 || p.max_position < p.size || !(0.0..1.0).contains(&p.margin) {
+    if p.fill >= FILLS || p.size <= 0.0 || p.max_position < p.size || !(0.0..1.0).contains(&p.margin) || p.place < 0.0 || p.band.is_some_and(|[lo, hi]| !(0.0 <= lo && lo < hi && hi <= 100.0)) {
         bail!("the policy settings make no sense");
     }
     #[allow(deprecated)]
@@ -816,8 +816,9 @@ fn main() -> Result<()> {
     let model = Model::load(&weights, 2 * OFFSETS)?;
     let signer = Arc::new(Signer::load(&cfg.kalshi.key_file, &cfg.kalshi.key_id)?);
     let rest = Arc::new(Rest::new(&cfg, signer.clone())?);
-    let settings = Settings { size: (p.size * 100.0).round() as i64, max_position: (p.max_position * 100.0).round() as i64, fill: p.fill, entry_mark: p.entry_mark, exit_mark: p.exit_mark, margin: p.margin };
-    log("start", json!({"mode": if live { "live" } else { "paper" }, "size": p.size, "max_position": p.max_position, "delay_ms": p.delay_ms, "max_hold_s": p.max_hold_s, "model": format!("{c:?}")}));
+    let settings = Settings { size: (p.size * 100.0).round() as i64, max_position: (p.max_position * 100.0).round() as i64, fill: p.fill, entry_mark: p.entry_mark, exit_mark: p.exit_mark, margin: p.margin, place: p.place,
+                              band: p.band.map(|[lo, hi]| ((lo * 20.0).round() as i32, (hi * 20.0).round() as i32)) };
+    log("start", json!({"mode": if live { "live" } else { "paper" }, "size": p.size, "max_position": p.max_position, "delay_ms": p.delay_ms, "max_hold_s": p.max_hold_s, "entry_mark": p.entry_mark, "place": p.place, "band": p.band, "max_orders_per_market": cfg.risk.max_orders_per_market, "model": format!("{c:?}")}));
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let (tx, rx) = mpsc::channel();

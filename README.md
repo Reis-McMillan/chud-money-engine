@@ -100,7 +100,8 @@ the books, the model and our orders.
 
 **Per touch event** the engine applies everything that has arrived, then scores eight new orders (each side
 at the best price and one to three ticks behind) in one run of the model. An entry rests where
-P(fill within 1 s) x (value after selling 5 s later) is highest, if positive. A side that would reduce the
+P(fill within 1 s) x (value after selling 5 s later) is highest, if positive; with `place`, it is first sent
+only at that gain, and with `band` only while the yes mid is inside it. A side that would reduce the
 position rests instead where P(fill) x (value against the mid 1 s later) is highest, for the size held. An
 order keeps its price until another beats it by 10 %, and is cancelled when its price is no longer wanted.
 An order at the wanted price that is larger than wanted is decreased, which keeps its place; a smaller one
@@ -135,7 +136,26 @@ what was ahead; a trade through its price fills it; cancellations ahead of it do
 pessimistic queue). An order whose cancel has not landed can still fill. A forced sale walks down the bids
 and pays the taker fee.
 
-### Settings of the predictor's replays
+### Settings for the retrained model (30 Dec 2026)
+
+The predictor's `docs/retrain-2026-12-30.md`, chosen on 17-29 Dec: `scripts/retrain_live.py` with
+`Scenario(1, 2, queue, max_hold_s=5)` and the policy `ladder @out5 >0 fill<1s place 0.5 in 100-900 exit peak @1s`.
+`deploy/engine.example.toml` holds these.
+
+| Replay | Engine |
+|---|---|
+| Weights `data/live_retrain/hf` (six values; `out5` is still the fifth) | `tools/export.py --hf`, then `check` |
+| Model told a 3 ms round trip (trained on 1 to 20) | `delay_ms = 3`, `paper.round_trip_ms = 3` |
+| An entry is sent at a gain of 0.5 ($0.001) and kept above zero | `place = 0.05` (cents) |
+| No entry while the mid is outside 10 to 90 cents; exits unaffected | `band = [10.0, 90.0]` |
+| No limit on entry orders a market | `max_orders_per_market = 0` |
+| Size 10, largest position 100 | `size`, `max_position` (example: 1, 10; never replayed at one contract) |
+
+Checked on the predictor's machine (H100, kernels built for it): the exported weights agree with PyTorch to
+0.003, the live features match the predictor's branch `live-retrain`, and the policy tests pass. Not run: the
+service itself, on paper or live, with these weights and settings.
+
+### Settings of the predictor's replays (the release of 28 Dec)
 
 The large model was scored in `scripts/sweep.py` (validation week, 22-28 Nov) with `backtest.Scenario(30, 30,
 queue, max_hold_s=5)` and the policy `ladder @out5`, fills within 1 s, peak exit at the 1 s mark.
@@ -159,7 +179,7 @@ Where the engine differs on purpose:
   quoting resumes after the sale; and the sale has a price limit (`flatten_ticks = 0` removes it).
 - **Latency.** Live orders arrive sooner than the replay's 60 ms while the model is still told 60. Telling it
   the real figure (`delay_ms = 10`) is inside its training range of 10 to 110 but was never replayed.
-- **Limits the replay did not have:** the write-rate bucket, `max_orders_per_market`, `max_loss_usd`,
+- **Limits the replay did not have:** the write-rate bucket, `max_orders_per_market` (unless 0), `max_loss_usd`,
   `max_lag_ms`, and no quoting while the index or Coinbase is stale.
 - A reconnect wiped the replay's orders; live they stay on the exchange and the engine cancels them.
 
