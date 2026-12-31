@@ -83,7 +83,7 @@ pub struct Policy {
     /// Which fill horizon counts (index into 100, 300, 1000, 3000, 10000 ms).
     #[serde(default = "two")]
     pub fill: usize,
-    /// Which value an entry is judged on (index into 1s, 3s, 5s, 10s, out5) and which an exit.
+    /// Which value an entry is judged on (index into 1s, 3s, 5s, 10s, out5, and exit5 if the weights have it) and which an exit.
     #[serde(default = "four")]
     pub entry_mark: usize,
     #[serde(default)]
@@ -91,7 +91,13 @@ pub struct Policy {
     /// An order stays at its price until another price is better by this share of the gain.
     #[serde(default = "margin")]
     pub margin: f32,
-    /// The round trip the model is told about, ms. It was trained on 10 to 110.
+    /// Gain, in cents, an entry must reach to be sent; it then stays while its gain is above zero. The replays' `place 0.5` is 0.05.
+    #[serde(default)]
+    pub place: f32,
+    /// Yes mid, in cents, outside which no entry rests: `[10.0, 90.0]`. Exits and forced sales are not held to it.
+    #[serde(default)]
+    pub band: Option<[f64; 2]>,
+    /// The round trip the model is told about, ms. The release of 28 Dec was trained on 10 to 110, the retrained model of 30 Dec on 1 to 20.
     pub delay_ms: f32,
     /// No quoting this soon after the open or this close to the close.
     #[serde(default = "thirty")]
@@ -128,7 +134,7 @@ pub struct Risk {
     pub max_loss_usd: f64,
     /// Stop quoting below this balance.
     pub min_balance_usd: f64,
-    /// Entry orders sent per market before quoting stops for that market.
+    /// Entry orders sent per market before quoting stops for that market. 0: no limit.
     pub max_orders_per_market: u32,
     /// Stop quoting when the index is older than this.
     #[serde(default = "stale")]
