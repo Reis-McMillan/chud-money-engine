@@ -97,6 +97,7 @@ the books, the model and our orders.
 | `policy.rs` | The ladder entry and peak exit of the predictor's backtest |
 | `own.rs` | Our orders per market: one resting buy a side, position, lots by age, an estimate of the queue ahead |
 | `config.rs` | The TOML settings |
+| `record.rs` | The SQLite record of every log line, written off the trading thread |
 
 **Per touch event** the engine applies everything that has arrived, then scores eight new orders (each side
 at the best price and one to three ticks behind) in one run of the model. An entry rests where
@@ -186,6 +187,22 @@ Where the engine differs on purpose:
 **Output** is one JSON object per line on stdout: `create`, `created`, `cancel`, `fill`, `flatten`,
 `market`, `market closed`, `feed up`/`down`, `HALTED`, and a `status` every 10 s with positions, profit and
 the time from a message's arrival to a decision (`decide_us`) and to an order leaving (`react_us`).
+
+**The record.** With a `[record]` section in the config, every one of those lines is also a row of the
+SQLite table `events` (`at_us`, `run`, `event`, `market`, `cid`, and the line itself as JSON in `data`);
+`run` is one start of the service and the middle of its client order IDs. `src/record.rs`: the trading
+thread offers the row to a queue and goes on, and a thread of its own writes four times a second. Rows are
+dropped and counted, never waited for, when the queue is full (65,536), while the disk has less than
+`min_free_mb` (1,024) free, or when the database cannot be opened or written (tried again every 30 s). The
+`status` line carries `record`: rows written, rows dropped and `ok`, `disk low` or `failed`. Under the unit
+the database is `/var/lib/chud-engine/engine.db`.
+
+```bash
+sqlite3 /var/lib/chud-engine/engine.db "select datetime(at_us/1e6,'unixepoch'), market, json_extract(data,'$.bought'),
+  json_extract(data,'$.price'), json_extract(data,'$.size'), json_extract(data,'$.market_pnl') from events where event = 'fill'"
+```
+
+A busy market's 2,000 flickering orders are about 6,000 rows, so a day can reach some 200 MB.
 
 ### Paper runs so far (29 Dec 2026, about 45 minutes over three markets)
 

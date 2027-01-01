@@ -41,3 +41,9 @@ write_bucket = 720.0            # of 900: three seconds of budget
 
 [paper]
 round_trip_ms = 3.0             # a paper order or cancel takes effect this long after the event, as in the replays
+
+# Every line the engine logs, kept in SQLite as well. Leave the section out to record nothing. Recording
+# pauses while the disk has less than min_free_mb free, and no failure here stops the engine.
+[record]
+db = "/var/lib/chud-engine/engine.db"   # the unit's StateDirectory, the one place the service may write
+# min_free_mb = 1024

@@ -18,6 +18,9 @@ pub struct Config {
     pub risk: Risk,
     #[serde(default)]
     pub paper: Paper,
+    /// Where to record what the engine does. Left out: nothing is recorded.
+    #[serde(default)]
+    pub record: Option<Record>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -127,6 +130,17 @@ impl Default for Paper {
     }
 }
 
+/// The SQLite record of the engine's log lines (`record.rs`). It is never a reason for the engine to stop.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Record {
+    /// The database file; made if missing. Under the systemd unit only `/var/lib/chud-engine` is writable.
+    pub db: PathBuf,
+    /// Recording pauses while the database's disk has less than this free.
+    #[serde(default = "min_free_mb")]
+    pub min_free_mb: u64,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Risk {
@@ -168,6 +182,7 @@ fn sixty() -> f64 { 60.0 }
 fn stale() -> i64 { 3000 }
 fn yes() -> bool { true }
 fn lag() -> i64 { 50 }
+fn min_free_mb() -> u64 { 1024 }
 
 impl Config {
     pub fn read(path: &Path) -> Result<Config> {

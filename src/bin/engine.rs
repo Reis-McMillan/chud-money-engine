@@ -21,6 +21,7 @@ use chud_engine::feed::{self, Feed, FillMsg, MarketInfo, Msg, NewOrder, OrderUpd
 use chud_engine::kalshi::Signer;
 use chud_engine::own::{Order, Own, Slot};
 use chud_engine::policy::{self, Ladder, Settings, Want, FILLS, OFFSETS};
+use chud_engine::record;
 use chud_engine::series::World;
 use chud_engine::{Model, Tensors};
 use serde_json::json;
@@ -34,9 +35,13 @@ const CANCEL_TOKENS: f64 = 2.0;
 const PREFIX: &str = "ce-";
 
 fn log(event: &str, mut fields: serde_json::Value) {
-    fields["at"] = json!(now_us() as f64 / 1e6);
+    let at_us = now_us();
+    fields["at"] = json!(at_us as f64 / 1e6);
     fields["event"] = json!(event);
-    println!("{fields}");
+    let line = fields.to_string();
+    println!("{line}");
+    let text = |key: &str| fields[key].as_str().map(str::to_string);
+    record::push(record::Row { at_us, event: event.to_string(), market: text("market"), cid: text("cid"), data: line });
 }
 
 /// A forced sale in flight.
@@ -686,7 +691,8 @@ impl Engine {
             }).collect();
             let (decide, react) = (q(&mut self.decide), q(&mut self.react));
             log("status", json!({"mode": if self.live { "live" } else { "paper" }, "blocked": self.blocked(now), "halted": self.halted, "session_pnl": self.pnl(), "shard_balance": self.shard_usd, "balance": self.balance.map(|b| b.0),
-                                 "index": self.world.index.at(now), "decide_us": decide, "react_us": react, "markets": markets}));
+                                 "index": self.world.index.at(now), "decide_us": decide, "react_us": react,
+                                 "record": record::stats().map(|(written, dropped, state)| json!({"written": written, "dropped": dropped, "state": state})), "markets": markets}));
         }
     }
 
@@ -818,7 +824,11 @@ fn main() -> Result<()> {
     let rest = Arc::new(Rest::new(&cfg, signer.clone())?);
     let settings = Settings { size: (p.size * 100.0).round() as i64, max_position: (p.max_position * 100.0).round() as i64, fill: p.fill, entry_mark: p.entry_mark, exit_mark: p.exit_mark, margin: p.margin, place: p.place,
                               band: p.band.map(|[lo, hi]| ((lo * 20.0).round() as i32, (hi * 20.0).round() as i32)) };
-    log("start", json!({"mode": if live { "live" } else { "paper" }, "size": p.size, "max_position": p.max_position, "delay_ms": p.delay_ms, "max_hold_s": p.max_hold_s, "entry_mark": p.entry_mark, "place": p.place, "band": p.band, "max_orders_per_market": cfg.risk.max_orders_per_market, "model": format!("{c:?}")}));
+    let run_id = format!("{:x}", now_us() / US);
+    if let Some(r) = &cfg.record {
+        record::start(r, &run_id);
+    }
+    log("start", json!({"run": run_id, "mode": if live { "live" } else { "paper" }, "size": p.size, "max_position": p.max_position, "delay_ms": p.delay_ms, "max_hold_s": p.max_hold_s, "entry_mark": p.entry_mark, "place": p.place, "band": p.band, "max_orders_per_market": cfg.risk.max_orders_per_market, "model": format!("{c:?}")}));
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let (tx, rx) = mpsc::channel();
@@ -834,7 +844,6 @@ fn main() -> Result<()> {
         let _ = stop.send(Msg::Stop);
     });
 
-    let run_id = format!("{:x}", now_us() / US);
     let mut e = Engine {
         cfg: cfg.clone(), live, settings, world: World::default(), model, markets: HashMap::new(), up: HashMap::new(), rest, rt: rt.handle().clone(), tx, tokens: 0.0, refilled: now_us(), seq: 0, run_id,
         halted: None, index_recv: 0, batch_recv: None, react: Vec::new(), decide: Vec::new(), balance: None, shard_usd: None, start_equity: None, closed_pnl: 0.0, positions: HashMap::new(), sync_positions: live, last_status: now_us(), last_check: 0, dump_due: false, strays: HashSet::new(), paper_delay: (cfg.paper.round_trip_ms * 1000.0) as i64,
@@ -856,5 +865,6 @@ fn main() -> Result<()> {
         e.housekeeping();
     }
     e.shutdown(&rx);
+    record::flush(Duration::from_secs(3));
     Ok(())
 }
