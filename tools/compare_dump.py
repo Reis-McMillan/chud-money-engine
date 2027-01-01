@@ -32,9 +32,9 @@ def main() -> None:
     arch, keys = cfg["architecture"], ModelConfig.__dataclass_fields__
     mc = ModelConfig(**{k: tuple(v) if isinstance(v, list) else v for k, v in cfg["inputs"].items() if k in keys})
     marks = cfg["outputs"]["value_marks"]
-    model = OrderModel(encoder("transformer", mc, None, arch["width"], arch["layers"], arch["heads"]), mc, width=arch["head_width"], n_marks=len(marks), n_features=arch["order_features"]).eval()
+    model = OrderModel(encoder("transformer", mc, None, arch["width"], arch["layers"], arch["heads"]), mc, width=arch["head_width"], n_marks=len(marks), n_features=arch["order_features"], n_fill=len(cfg["outputs"]["fill_logits_ms"])).eval()
     model.load_state_dict(safetensors(hf / "model.safetensors"))
-    orders, outs = 8, 5 + len(marks)
+    orders, outs = 8, len(cfg["outputs"]["fill_logits_ms"]) + len(marks)
     per = mc.channels * mc.context + mc.globals + orders * arch["order_features"] + orders * outs
     raw = np.fromfile(dump, "<f4")
     raw = raw[: raw.size // per * per].reshape(-1, per)
@@ -49,7 +49,7 @@ def main() -> None:
     fill = 1 / (1 + np.exp(-want[:, :, 2]))
     print(f"P(fill in 1 s) by offset, mean: {fill.reshape(-1, 2, 4).mean((0, 1)).round(3)}")
     for k, name in enumerate(marks):
-        v = want[:, :, 5 + k]
+        v = want[:, :, outs - len(marks) + k]
         print(f"value {name:>4}: mean {v.mean():6.2f}  min {v.min():6.2f}  max {v.max():6.2f} cents")
 
     golden = None

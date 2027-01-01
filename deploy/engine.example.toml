@@ -21,12 +21,12 @@ delay_ms = 3.0          # the round trip the model is told about: 3 in the repla
 max_hold_s = 5.0        # contracts held this long are sold into the book
 place = 0.05            # cents of gain an entry needs to be sent; it stays while its gain is above zero (the replays' "place 0.5")
 band = [10.0, 90.0]     # no entry while the yes mid, in cents, is outside this
-# fill = 2              # fills within 1 s count
-# entry_mark = 4        # an entry is judged on its value after the forced sale 5 s later (out5); 5 is exit5, which trades more for less
+# fill = 1              # fills within 0.5 s count (the weights' horizons are 0.25, 0.5, 0.75 and 1 s)
+# entry_mark = 5        # an entry is judged on its value through a resting exit (exit5); 0 to 4 are the mid 1 to 5 s later
 # exit_mark = 0         # an exit on its value against the mid 1 s later
-# margin = 0.1
+# margin = 0.2
 # skip_first_s = 30.0
-# skip_last_s = 60.0
+# skip_last_s = 10.0    # the model of 1 Jan is trained to 5 s before the close; the replays stopped at 10 s
 # flatten_ticks = 5     # how far below the best bid the forced sale may reach; 0, as in the replays, for no limit
 
 [risk]
@@ -41,3 +41,9 @@ write_bucket = 720.0            # of 900: three seconds of budget
 
 [paper]
 round_trip_ms = 3.0             # a paper order or cancel takes effect this long after the event, as in the replays
+
+# Every line the engine logs, kept in SQLite as well. Leave the section out to record nothing. Recording
+# pauses while the disk has less than min_free_mb free, and no failure here stops the engine.
+[record]
+db = "/var/lib/chud-engine/engine.db"   # the unit's StateDirectory, the one place the service may write
+# min_free_mb = 1024

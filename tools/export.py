@@ -23,9 +23,11 @@ import numpy as np
 import torch
 
 from chud_predictor.model import ModelConfig
-from chud_predictor.orders import FILL_MS, ORDER_FEATURES, SIZED_FEATURES, OrderModel, encoder, load_orders
+from chud_predictor.orders import ORDER_FEATURES, SIZED_FEATURES, OrderModel, encoder, load_orders
 
 #: encoder width, layers, heads, head width, as in scripts/sweep.py
+#: fill horizons of weights that do not say theirs (the models up to 30 Dec)
+FILL_MS = (100, 300, 1000, 3000, 10000)
 SIZES = {"S": (128, 2, 4, 256), "M": (256, 4, 8, 384), "L": (384, 6, 8, 512), "XL": (512, 8, 8, 768)}
 
 
@@ -73,6 +75,9 @@ def main() -> None:
         model = load_orders(a.run / a.checkpoint, device="cpu")
         saved = torch.load(a.run / a.checkpoint, map_location="cpu", weights_only=True)
         train = {k: saved["config"].get(k) for k in ("arch", "marks_s", "hold_s", "sized", "train", "seed")} | {"step": saved.get("step")}
+        fill_ms = list(saved["config"].get("fill_ms") or FILL_MS)
+        if saved["config"].get("head_experts") or saved["config"].get("block_experts"):
+            raise SystemExit("mixtures of experts are not implemented in the kernels")
         if train["arch"] != "transformer":
             raise SystemExit(f"only the transformer encoder is supported, not {train['arch']!r}")
     elif a.hf:
@@ -84,7 +89,9 @@ def main() -> None:
         model = OrderModel(
             encoder("transformer", mc, None, arch["width"], arch["layers"], arch["heads"]), mc,
             width=arch["head_width"], n_marks=len(cfg["outputs"]["value_marks"]), n_features=arch["order_features"],
+            n_fill=len(cfg["outputs"]["fill_logits_ms"]),
         ).eval()
+        fill_ms = list(cfg["outputs"]["fill_logits_ms"])
         model.load_state_dict(safetensors(a.hf / "model.safetensors"))
         train = {k: cfg["training"].get(k) for k in ("arch", "marks_s", "hold_s", "sized", "train", "seed", "step", "git")}
     else:
@@ -95,16 +102,16 @@ def main() -> None:
         with torch.no_grad():
             for n, p in model.named_parameters():
                 p.add_(torch.randn_like(p) * (0.05 if p.dim() > 1 else 0.2))
-        train = {"random": a.random}
+        train, fill_ms = {"random": a.random}, list(FILL_MS)
 
     mc, enc = model.cfg, model.enc
     d = enc.norm.normalized_shape[0]
     config = {
         "channels": mc.channels, "globals": mc.globals, "context": mc.context, "extras": list(mc.extras),
         "width": d, "layers": len(enc.blocks), "heads": enc.blocks[0].heads, "head_width": model.pool.out_features,
-        "features": model.n_features, "fills": len(FILL_MS), "marks": model.n_marks, "fill_ms": list(FILL_MS), "training": train,
+        "features": model.n_features, "fills": model.n_fill, "marks": model.n_marks, "fill_ms": fill_ms, "training": train,
     }
-    assert model.n_features in (ORDER_FEATURES, SIZED_FEATURES)
+    assert model.n_features in (ORDER_FEATURES, SIZED_FEATURES) and model.n_fill == len(fill_ms)
     weights = {n: v.float().numpy() for n, v in model.state_dict().items()}
 
     events = torch.randn(1, mc.channels, mc.context)

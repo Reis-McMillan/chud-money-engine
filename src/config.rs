@@ -18,6 +18,9 @@ pub struct Config {
     pub risk: Risk,
     #[serde(default)]
     pub paper: Paper,
+    /// Where to record what the engine does. Left out: nothing is recorded.
+    #[serde(default)]
+    pub record: Option<Record>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -80,11 +83,13 @@ pub struct Policy {
     pub size: f64,
     /// Largest net position in contracts, yes minus no.
     pub max_position: f64,
-    /// Which fill horizon counts (index into 100, 300, 1000, 3000, 10000 ms).
-    #[serde(default = "two")]
+    /// Which fill horizon counts: an index into the weights' `fill_ms`. The model of 1 Jan has 250, 500, 750 and
+    /// 1000 ms, and the default is its 500 ms. (The model of 30 Dec had 100, 300, 1000, 3000 and 10000 ms.)
+    #[serde(default = "one")]
     pub fill: usize,
-    /// Which value an entry is judged on (index into 1s, 3s, 5s, 10s, out5, and exit5 if the weights have it) and which an exit.
-    #[serde(default = "four")]
+    /// Which value an entry is judged on and which an exit: an index into the weights' marks. The model of 1 Jan has
+    /// 1s, 2s, 3s, 4s, 5s and exit5, and the default entry is on exit5. (The model of 30 Dec had 1s, 3s, 5s, 10s, out5, exit5.)
+    #[serde(default = "five_marks")]
     pub entry_mark: usize,
     #[serde(default)]
     pub exit_mark: usize,
@@ -97,12 +102,12 @@ pub struct Policy {
     /// Yes mid, in cents, outside which no entry rests: `[10.0, 90.0]`. Exits and forced sales are not held to it.
     #[serde(default)]
     pub band: Option<[f64; 2]>,
-    /// The round trip the model is told about, ms. The release of 28 Dec was trained on 10 to 110, the retrained model of 30 Dec on 1 to 20.
+    /// The round trip the model is told about, ms. The release of 28 Dec was trained on 10 to 110, the models of 30 Dec and 1 Jan on 1 to 20.
     pub delay_ms: f32,
     /// No quoting this soon after the open or this close to the close.
     #[serde(default = "thirty")]
     pub skip_first_s: f64,
-    #[serde(default = "sixty")]
+    #[serde(default = "ten")]
     pub skip_last_s: f64,
     /// Contracts held this long are sold into the book. 0: never.
     pub max_hold_s: f64,
@@ -125,6 +130,17 @@ impl Default for Paper {
     fn default() -> Self {
         Paper { round_trip_ms: sixty() }
     }
+}
+
+/// The SQLite record of the engine's log lines (`record.rs`). It is never a reason for the engine to stop.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Record {
+    /// The database file; made if missing. Under the systemd unit only `/var/lib/chud-engine` is writable.
+    pub db: PathBuf,
+    /// Recording pauses while the database's disk has less than this free.
+    #[serde(default = "min_free_mb")]
+    pub min_free_mb: u64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -159,15 +175,17 @@ fn index_channel() -> String { "cfbenchmarks_value_5hz".into() }
 fn coinbase_ws() -> String { "wss://advanced-trade-ws.coinbase.com".into() }
 fn spot() -> String { "BTC-USD".into() }
 fn perp() -> String { "BIP-20DEC30-CDE".into() }
-fn two() -> usize { 2 }
-fn four() -> usize { 4 }
+fn one() -> usize { 1 }
+fn five_marks() -> usize { 5 }
+fn ten() -> f64 { 10.0 }
 fn five() -> i32 { 5 }
-fn margin() -> f32 { 0.1 }
+fn margin() -> f32 { 0.2 }
 fn thirty() -> f64 { 30.0 }
 fn sixty() -> f64 { 60.0 }
 fn stale() -> i64 { 3000 }
 fn yes() -> bool { true }
 fn lag() -> i64 { 50 }
+fn min_free_mb() -> u64 { 1024 }
 
 impl Config {
     pub fn read(path: &Path) -> Result<Config> {

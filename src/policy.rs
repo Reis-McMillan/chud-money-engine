@@ -2,15 +2,14 @@
 //! (`chud_predictor.strategy.exit_prices` and the wants of `rust/src/sim.rs`).
 //!
 //! For each side the model scores a new buy order at the best price and one, two and three ticks behind it.
-//! An entry rests where the chance of a fill times the fill's value after selling 5 s later is highest, if that
-//! is positive. A side that would reduce the position rests instead where the chance times the value against the
+//! An entry rests where the chance of a fill times the fill's value (which value is a setting: `exit5` for the
+//! model of 1 Jan) is highest, if that is positive. A side that would reduce the position rests instead where the chance times the value against the
 //! mid a second later is highest. Prices are in the side's own terms, $0.001.
 //!
 //! Two options of `exit_prices`, for entries only: `place`, a gain an order must reach to be sent (it then stays
 //! while its gain is above zero), and `band`, outside which no entry rests.
 
 pub const OFFSETS: usize = 4;
-pub const FILLS: usize = 5;
 
 /// The side's price to rest at, kept from one decision to the next: 0 for none.
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
@@ -58,6 +57,8 @@ pub struct Want {
 }
 
 pub struct Settings {
+    /// Fill horizons of the weights: each order's output is this many fill logits, then the values.
+    pub fills: usize,
     pub size: i64,
     pub max_position: i64,
     pub fill: usize,
@@ -78,7 +79,7 @@ pub struct Ladder {
 }
 
 impl Ladder {
-    /// `out`: the model's output for 2 sides x OFFSETS new orders, side-major, each FILLS fill logits then the
+    /// `out`: the model's output for 2 sides x OFFSETS new orders, side-major, each `s.fills` fill logits then the
     /// values. `position`: net yes contracts held, 0.01 contract. Returns what the yes bid and the no bid want.
     pub fn decide(&mut self, s: &Settings, out: &[f32], bid: i32, ask: i32, position: i64, quoting: bool) -> [Option<Want>; 2] {
         let width = out.len() / (2 * OFFSETS);
@@ -95,8 +96,8 @@ impl Ladder {
                 let fill = 1.0 / (1.0 + (-o[s.fill]).exp());
                 // A price that does not exist cannot be rested at.
                 let real = best[side] - k as i32 * tk > 0;
-                enter[k] = if real && !outside { fill * o[FILLS + s.entry_mark] } else { -1.0 };
-                leave[k] = if real { fill * o[FILLS + s.exit_mark] } else { -1.0 };
+                enter[k] = if real && !outside { fill * o[s.fills + s.entry_mark] } else { -1.0 };
+                leave[k] = if real { fill * o[s.fills + s.exit_mark] } else { -1.0 };
             }
             let entry = self.entry[side].update(best[side], tk, &enter, s.margin, s.place);
             let exit = self.exit[side].update(best[side], tk, &leave, s.margin, 0.0);
@@ -116,6 +117,8 @@ impl Ladder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FILLS: usize = 5;
 
     #[test]
     fn rests_at_the_best_gain_and_stays_within_the_margin() {
@@ -143,7 +146,7 @@ mod tests {
 
     #[test]
     fn no_entry_outside_the_band_but_exits_still_rest() {
-        let s = Settings { size: 100, max_position: 1000, fill: 2, entry_mark: 4, exit_mark: 0, margin: 0.1, place: 0.0, band: Some((200, 1800)) };
+        let s = Settings { fills: FILLS, size: 100, max_position: 1000, fill: 2, entry_mark: 4, exit_mark: 0, margin: 0.1, place: 0.0, band: Some((200, 1800)) };
         let out = scores([[0.3, 0.1, 0.0, 0.0], [-0.2; 4]], [[0.0; 4], [0.2, 0.0, 0.0, 0.0]]);
         let mut l = Ladder::default();
         assert_eq!(l.decide(&s, &out, 470, 490, 0, true)[0], Some(Want { price: 470, size: 100, exit: false }));
@@ -168,8 +171,20 @@ mod tests {
     }
 
     #[test]
+    fn the_values_follow_as_many_fill_logits_as_the_weights_have() {
+        // Four fill horizons and six values, as in the model of 1 Jan: entry on the sixth value, exit on the first.
+        let s = Settings { fills: 4, size: 100, max_position: 1000, fill: 1, entry_mark: 5, exit_mark: 0, margin: 0.2, place: 0.0, band: None };
+        let mut out = vec![0.0; 2 * OFFSETS * 10];
+        out[4 + 5] = 0.6;                                   // yes, best price: worth entering
+        out[OFFSETS * 10 + 10 + 4] = 0.4;                   // no, a tick behind: worth exiting at
+        let mut l = Ladder::default();
+        assert_eq!(l.decide(&s, &out, 470, 490, 0, true), [Some(Want { price: 470, size: 100, exit: false }), None]);
+        assert_eq!(l.decide(&s, &out, 470, 490, 300, true)[1], Some(Want { price: 500, size: 300, exit: true }));
+    }
+
+    #[test]
     fn exits_come_before_entries_and_respect_the_position() {
-        let s = Settings { size: 1000, max_position: 10_000, fill: 2, entry_mark: 4, exit_mark: 0, margin: 0.1, place: 0.0, band: None };
+        let s = Settings { fills: FILLS, size: 1000, max_position: 10_000, fill: 2, entry_mark: 4, exit_mark: 0, margin: 0.1, place: 0.0, band: None };
         let out = scores([[0.3, 0.1, 0.0, 0.0], [-0.2; 4]], [[0.0, 0.4, 0.0, 0.0], [0.2, 0.0, 0.0, 0.0]]);
         let mut l = Ladder::default();
         // Flat: the yes bid enters at the best price; the no bid has no entry worth making and nothing to close.

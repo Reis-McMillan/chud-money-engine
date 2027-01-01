@@ -8,6 +8,7 @@ pub mod features;
 pub mod feed;
 pub mod own;
 pub mod policy;
+pub mod record;
 pub mod kalshi;
 pub mod series;
 

@@ -97,6 +97,7 @@ the books, the model and our orders.
 | `policy.rs` | The ladder entry and peak exit of the predictor's backtest |
 | `own.rs` | Our orders per market: one resting buy a side, position, lots by age, an estimate of the queue ahead |
 | `config.rs` | The TOML settings |
+| `record.rs` | The SQLite record of every log line, written off the trading thread |
 
 **Per touch event** the engine applies everything that has arrived, then scores eight new orders (each side
 at the best price and one to three ticks behind) in one run of the model. An entry rests where
@@ -136,11 +137,35 @@ what was ahead; a trade through its price fills it; cancellations ahead of it do
 pessimistic queue). An order whose cancel has not landed can still fill. A forced sale walks down the bids
 and pays the taker fee.
 
+### Settings for the model of 1 Jan 2027
+
+The predictor's `scripts/regimes.py` (variant `base`, seed 0) and `scripts/search_rules.py`, chosen on 17-29 Dec and
+replayed on 30-31 Dec. The weights have four fill horizons (250, 500, 750, 1000 ms) and six values (the mid 1 to 5 s
+after the fill, then `exit5`); there is no `out5`. The engine reads both counts from the weights. The defaults of
+`[policy]` and `deploy/engine.example.toml` are these settings.
+
+| Replay | Engine |
+|---|---|
+| Weights `data/regimes/hf`, the Hugging Face release | `tools/export.py --hf`, then `check` |
+| Entry: gain = P(fill in 0.5 s) x value at `exit5`, margin 0.2 | `fill = 1`, `entry_mark = 5`, `margin = 0.2` (defaults) |
+| Exit: gain = P(fill in 0.5 s) x value at `1s` | `exit_mark = 0` (default) |
+| No quoting in the first 30 s and the last 10 s (the model is trained to 5 s before the close) | `skip_first_s = 30`, `skip_last_s = 10` (defaults) |
+| Round trip, placing gain, band, order limit, size | as for the model of 30 Dec, below |
+
+A settings file written for the model of 30 Dec that sets `fill`, `entry_mark`, `margin` or `skip_last_s` itself keeps
+its own values, and they mean something else with these weights: `fill = 2` is now 750 ms and `entry_mark = 4` is the
+mid 5 s after the fill. The weights of 30 Dec still load; they need `fill = 2`, `entry_mark = 4` or `5`, `margin = 0.1`
+and `skip_last_s = 60` written out.
+
+Checked on the predictor's machine (H100, kernels built for it with `-arch=sm_90`): the exported weights agree with
+PyTorch to 0.008 on the encoded book (values up to 26.5) and 0.004 on the scores (up to 6.6), and the policy tests
+pass. Not run: the service itself, on paper or live, with these weights and settings.
+
 ### Settings for the retrained model (30 Dec 2026)
 
 The predictor's `docs/retrain-2026-12-30.md`, chosen on 17-29 Dec: `scripts/retrain_live.py` with
 `Scenario(1, 2, queue, max_hold_s=5)` and the policy `ladder @out5 >0 fill<1s place 0.5 in 100-900 exit peak @1s`.
-`deploy/engine.example.toml` holds these.
+`deploy/engine.example.toml` held these until 1 Jan; its defaults are now those of the model above.
 
 | Replay | Engine |
 |---|---|
@@ -162,7 +187,7 @@ queue, max_hold_s=5)` and the policy `ladder @out5`, fills within 1 s, peak exit
 
 | Replay | Engine |
 |---|---|
-| Entry: gain = P(fill in 1 s) x value at `out5`, threshold 0, offsets 0-3, margin 0.1 | `fill = 2`, `entry_mark = 4`, `margin = 0.1` (defaults) |
+| Entry: gain = P(fill in 1 s) x value at `out5`, threshold 0, offsets 0-3, margin 0.1 | `fill = 2`, `entry_mark = 4`, `margin = 0.1` (the defaults then) |
 | Exit: gain = P(fill in 1 s) x value at `1s`, for the whole position | `exit_mark = 0` (default) |
 | Model told a 60 ms round trip (30 data + 30 order) | `delay_ms = 60` |
 | Size 10, largest position 100; at 25, 250 | `size`, `max_position` (example: 25, 250) |
@@ -186,6 +211,22 @@ Where the engine differs on purpose:
 **Output** is one JSON object per line on stdout: `create`, `created`, `cancel`, `fill`, `flatten`,
 `market`, `market closed`, `feed up`/`down`, `HALTED`, and a `status` every 10 s with positions, profit and
 the time from a message's arrival to a decision (`decide_us`) and to an order leaving (`react_us`).
+
+**The record.** With a `[record]` section in the config, every one of those lines is also a row of the
+SQLite table `events` (`at_us`, `run`, `event`, `market`, `cid`, and the line itself as JSON in `data`);
+`run` is one start of the service and the middle of its client order IDs. `src/record.rs`: the trading
+thread offers the row to a queue and goes on, and a thread of its own writes four times a second. Rows are
+dropped and counted, never waited for, when the queue is full (65,536), while the disk has less than
+`min_free_mb` (1,024) free, or when the database cannot be opened or written (tried again every 30 s). The
+`status` line carries `record`: rows written, rows dropped and `ok`, `disk low` or `failed`. Under the unit
+the database is `/var/lib/chud-engine/engine.db`.
+
+```bash
+sqlite3 /var/lib/chud-engine/engine.db "select datetime(at_us/1e6,'unixepoch'), market, json_extract(data,'$.bought'),
+  json_extract(data,'$.price'), json_extract(data,'$.size'), json_extract(data,'$.market_pnl') from events where event = 'fill'"
+```
+
+A busy market's 2,000 flickering orders are about 6,000 rows, so a day can reach some 200 MB.
 
 ### Paper runs so far (29 Dec 2026, about 45 minutes over three markets)
 

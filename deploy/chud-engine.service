@@ -20,6 +20,8 @@ RestartSec=10
 Nice=-5
 NoNewPrivileges=true
 ProtectSystem=strict
+# /var/lib/chud-engine, for the record of what the engine did: the only place it may write.
+StateDirectory=chud-engine
 PrivateTmp=true
 
 [Install]
