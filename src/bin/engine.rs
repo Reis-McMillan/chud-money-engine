@@ -20,7 +20,7 @@ use chud_engine::features::{Market, ORDER_FEATURES};
 use chud_engine::feed::{self, Feed, FillMsg, MarketInfo, Msg, NewOrder, OrderUpdate, Product, Rest};
 use chud_engine::kalshi::Signer;
 use chud_engine::own::{Order, Own, Slot};
-use chud_engine::policy::{self, Ladder, Settings, Want, FILLS, OFFSETS};
+use chud_engine::policy::{self, Ladder, Settings, Want, OFFSETS};
 use chud_engine::record;
 use chud_engine::series::World;
 use chud_engine::{Model, Tensors};
@@ -443,7 +443,7 @@ impl Engine {
                         self.dump();
                     }
                     let (out, width) = (self.model.out(), self.model.out().len() / (2 * OFFSETS));
-                    k.last = out.chunks(width).map(|o| [1.0 / (1.0 + (-o[p.fill]).exp()), o[FILLS + p.entry_mark], o[FILLS + p.exit_mark]]).collect();
+                    k.last = out.chunks(width).map(|o| [1.0 / (1.0 + (-o[p.fill]).exp()), o[self.settings.fills + p.entry_mark], o[self.settings.fills + p.exit_mark]]).collect();
                     for s in 0..2 {
                         k.wanted[s] += k.want[s].is_some() as u64;
                     }
@@ -808,7 +808,7 @@ fn main() -> Result<()> {
     }
     let live = flag && cfg.mode == Mode::Live;
     let p = &cfg.policy;
-    if p.fill >= FILLS || p.size <= 0.0 || p.max_position < p.size || !(0.0..1.0).contains(&p.margin) || p.place < 0.0 || p.band.is_some_and(|[lo, hi]| !(0.0 <= lo && lo < hi && hi <= 100.0)) {
+    if p.size <= 0.0 || p.max_position < p.size || !(0.0..1.0).contains(&p.margin) || p.place < 0.0 || p.band.is_some_and(|[lo, hi]| !(0.0 <= lo && lo < hi && hi <= 100.0)) {
         bail!("the policy settings make no sense");
     }
     #[allow(deprecated)]
@@ -816,19 +816,19 @@ fn main() -> Result<()> {
 
     let weights = Tensors::read(&cfg.model.weights).context("reading the weights")?;
     let c = &weights.config;
-    if c.features != ORDER_FEATURES || c.channels != chud_engine::features::CHANNELS || c.globals != chud_engine::features::GLOBALS || c.context != chud_engine::features::CONTEXT || p.entry_mark >= c.marks || p.exit_mark >= c.marks || c.fills != FILLS {
+    if c.features != ORDER_FEATURES || c.channels != chud_engine::features::CHANNELS || c.globals != chud_engine::features::GLOBALS || c.context != chud_engine::features::CONTEXT || p.entry_mark >= c.marks || p.exit_mark >= c.marks || p.fill >= c.fills {
         bail!("the weights do not fit the engine's inputs: {c:?}");
     }
     let model = Model::load(&weights, 2 * OFFSETS)?;
     let signer = Arc::new(Signer::load(&cfg.kalshi.key_file, &cfg.kalshi.key_id)?);
     let rest = Arc::new(Rest::new(&cfg, signer.clone())?);
-    let settings = Settings { size: (p.size * 100.0).round() as i64, max_position: (p.max_position * 100.0).round() as i64, fill: p.fill, entry_mark: p.entry_mark, exit_mark: p.exit_mark, margin: p.margin, place: p.place,
+    let settings = Settings { fills: c.fills, size: (p.size * 100.0).round() as i64, max_position: (p.max_position * 100.0).round() as i64, fill: p.fill, entry_mark: p.entry_mark, exit_mark: p.exit_mark, margin: p.margin, place: p.place,
                               band: p.band.map(|[lo, hi]| ((lo * 20.0).round() as i32, (hi * 20.0).round() as i32)) };
     let run_id = format!("{:x}", now_us() / US);
     if let Some(r) = &cfg.record {
         record::start(r, &run_id);
     }
-    log("start", json!({"run": run_id, "mode": if live { "live" } else { "paper" }, "size": p.size, "max_position": p.max_position, "delay_ms": p.delay_ms, "max_hold_s": p.max_hold_s, "entry_mark": p.entry_mark, "place": p.place, "band": p.band, "max_orders_per_market": cfg.risk.max_orders_per_market, "model": format!("{c:?}")}));
+    log("start", json!({"run": run_id, "mode": if live { "live" } else { "paper" }, "size": p.size, "max_position": p.max_position, "delay_ms": p.delay_ms, "max_hold_s": p.max_hold_s, "fill": p.fill, "entry_mark": p.entry_mark, "exit_mark": p.exit_mark, "margin": p.margin, "skip_last_s": p.skip_last_s, "place": p.place, "band": p.band, "max_orders_per_market": cfg.risk.max_orders_per_market, "model": format!("{c:?}")}));
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let (tx, rx) = mpsc::channel();

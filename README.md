@@ -137,11 +137,35 @@ what was ahead; a trade through its price fills it; cancellations ahead of it do
 pessimistic queue). An order whose cancel has not landed can still fill. A forced sale walks down the bids
 and pays the taker fee.
 
+### Settings for the model of 1 Jan 2027
+
+The predictor's `scripts/regimes.py` (variant `base`, seed 0) and `scripts/search_rules.py`, chosen on 17-29 Dec and
+replayed on 30-31 Dec. The weights have four fill horizons (250, 500, 750, 1000 ms) and six values (the mid 1 to 5 s
+after the fill, then `exit5`); there is no `out5`. The engine reads both counts from the weights. The defaults of
+`[policy]` and `deploy/engine.example.toml` are these settings.
+
+| Replay | Engine |
+|---|---|
+| Weights `data/regimes/hf`, the Hugging Face release | `tools/export.py --hf`, then `check` |
+| Entry: gain = P(fill in 0.5 s) x value at `exit5`, margin 0.2 | `fill = 1`, `entry_mark = 5`, `margin = 0.2` (defaults) |
+| Exit: gain = P(fill in 0.5 s) x value at `1s` | `exit_mark = 0` (default) |
+| No quoting in the first 30 s and the last 10 s (the model is trained to 5 s before the close) | `skip_first_s = 30`, `skip_last_s = 10` (defaults) |
+| Round trip, placing gain, band, order limit, size | as for the model of 30 Dec, below |
+
+A settings file written for the model of 30 Dec that sets `fill`, `entry_mark`, `margin` or `skip_last_s` itself keeps
+its own values, and they mean something else with these weights: `fill = 2` is now 750 ms and `entry_mark = 4` is the
+mid 5 s after the fill. The weights of 30 Dec still load; they need `fill = 2`, `entry_mark = 4` or `5`, `margin = 0.1`
+and `skip_last_s = 60` written out.
+
+Checked on the predictor's machine (H100, kernels built for it with `-arch=sm_90`): the exported weights agree with
+PyTorch to 0.008 on the encoded book (values up to 26.5) and 0.004 on the scores (up to 6.6), and the policy tests
+pass. Not run: the service itself, on paper or live, with these weights and settings.
+
 ### Settings for the retrained model (30 Dec 2026)
 
 The predictor's `docs/retrain-2026-12-30.md`, chosen on 17-29 Dec: `scripts/retrain_live.py` with
 `Scenario(1, 2, queue, max_hold_s=5)` and the policy `ladder @out5 >0 fill<1s place 0.5 in 100-900 exit peak @1s`.
-`deploy/engine.example.toml` holds these.
+`deploy/engine.example.toml` held these until 1 Jan; its defaults are now those of the model above.
 
 | Replay | Engine |
 |---|---|
@@ -163,7 +187,7 @@ queue, max_hold_s=5)` and the policy `ladder @out5`, fills within 1 s, peak exit
 
 | Replay | Engine |
 |---|---|
-| Entry: gain = P(fill in 1 s) x value at `out5`, threshold 0, offsets 0-3, margin 0.1 | `fill = 2`, `entry_mark = 4`, `margin = 0.1` (defaults) |
+| Entry: gain = P(fill in 1 s) x value at `out5`, threshold 0, offsets 0-3, margin 0.1 | `fill = 2`, `entry_mark = 4`, `margin = 0.1` (the defaults then) |
 | Exit: gain = P(fill in 1 s) x value at `1s`, for the whole position | `exit_mark = 0` (default) |
 | Model told a 60 ms round trip (30 data + 30 order) | `delay_ms = 60` |
 | Size 10, largest position 100; at 25, 250 | `size`, `max_position` (example: 25, 250) |
